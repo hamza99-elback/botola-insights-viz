@@ -13,7 +13,11 @@ from PIL import Image
 
 @dataclass(frozen=True)
 class Text:
-    """One-line text input -> render(key=str)."""
+    """One-line text input -> render(key=str).
+
+    The default may use {competition}, {season}, {season_long} and {season_short}: they are replaced
+    with the chosen competition's texts (e.g. "{competition} {season}" -> "BOTOLA PRO 2026-27").
+    """
     key: str
     label: str
     default: str = ""
@@ -22,7 +26,7 @@ class Text:
 
 @dataclass(frozen=True)
 class Team:
-    """Club dropdown (clubs from teams.json) -> render(key=str)."""
+    """Team dropdown (the chosen competition's teams) -> render(key=str)."""
     key: str
     label: str
     default: str | None = None
@@ -47,7 +51,7 @@ class Column:
     """A column of a Table. `key` is the dict key the renderer reads in each row."""
     key: str
     label: str
-    kind: Literal["text", "team", "number"] = "text"  # "team" = dropdown of clubs from teams.json
+    kind: Literal["text", "team", "number"] = "text"  # "team" = dropdown of the competition's teams
     help: str | None = None
     min_value: float | None = None
     max_value: float | None = None

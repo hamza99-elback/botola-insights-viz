@@ -1,0 +1,27 @@
+{
+  "name": "CAF Champions League",
+  "order": 20,
+  "title": "CAF CHAMPIONS LEAGUE",
+  "season": "2026-27",
+  "logo": "competitions/caf_champions_league.png",
+  "logo_drop_frame": false,
+  "_note": "Group stage 2026-27 (draw of 2026-10-28), in group order A to D.",
+  "teams": [
+    "ESPERANCE TUNIS",
+    "PETRO DE LUANDA",
+    "FC NOUADHIBOU",
+    "WILIETE SC",
+    "ZAMALEK SC",
+    "YOUNG AFRICANS",
+    "MC ALGER",
+    "CLUB AFRICAIN",
+    "RS BERKANE",
+    "SIMBA SC",
+    "ORLANDO PIRATES",
+    "COLOMBE SPORTIVE",
+    "PYRAMIDS FC",
+    "AL HILAL",
+    "HOROYA AC",
+    "MAS DE FES"
+  ]
+}

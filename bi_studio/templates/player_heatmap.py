@@ -155,7 +155,7 @@ TEMPLATE = Template(
     filename=lambda v: f"{slug(v['title'])}_heatmap",
     fields=[
         Text("title", "Title", "A. MICHAEL", help="Usually the player's name"),
-        Text("subtitle", "Subtitle", "VS RCAZ | BOTOLA PRO 26/27", help="e.g. the opponent and competition, or the season"),
+        Text("subtitle", "Subtitle", "VS RCAZ | {competition} {season_short}", help="e.g. the opponent and competition, or the season"),
         Color("theme_color", "Theme color", THEME, help="Heatmap, panel border and stat labels"),
         Data("heatmap", "Heatmap data", keys=("heatmap", "points"), sample=sample_heatmap, validate=check_heatmap,
              help='Sofascore heatmap JSON: {"heatmap": [{"x": .., "y": ..}, ...]} (same as Charts > Heatmap)'),

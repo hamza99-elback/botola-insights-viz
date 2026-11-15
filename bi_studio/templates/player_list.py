@@ -104,6 +104,7 @@ def render_player_list(
     photo_x: int = 0,
     photo_y: int = 0,
     show_guides: bool = False,
+    competition: str | None = None,
 ) -> Image.Image:
     """Top-10 player list.
 
@@ -111,6 +112,7 @@ def render_player_list(
              "value": "3.99"}, in order; the first row is highlighted. Values are printed as typed.
     footnote: small line above the tagline (e.g. "* z-value shows ..."); empty hides it.
     photo_zoom: 1.0 = photo as tall as the post; photo_x / photo_y: shift in pixels (+ = right / down).
+    competition: key of the competition whose logo is drawn top-right (None = Botola Pro).
     """
     teams = load_teams()
     photo = as_image(photo).convert("RGB")
@@ -127,8 +129,9 @@ def render_player_list(
     canvas = canvas.convert("RGBA")
     d = ImageDraw.Draw(canvas)
 
-    if league_logo() is not None:
-        _paste_fit(canvas, league_logo(), 1035, 65, 60, 86)
+    league = league_logo(competition)
+    if league is not None:
+        _paste_fit(canvas, league, 1035, 65, 60, 86)
 
     # title, subtitle, column headers
     t, f_t = fit_text(d, title.upper().strip(), "BebasNeue-Regular.ttf", 130, (PANEL_RIGHT - 40 - TEXT_X) / CONDENSE,
@@ -189,7 +192,7 @@ TEMPLATE = Template(
     filename=lambda v: f"top10_{slug(v['title'])}",
     fields=[
         Text("title", "Title", "BOX THREAT"),
-        Text("subtitle", "Subtitle", "BOTOLA PRO 2026-2027 - ROUND 1"),
+        Text("subtitle", "Subtitle", "{competition} {season_long} - ROUND 1"),
         Row(Text("header_player", "Player column header", "PLAYER NAME"),
             Text("header_team", "Team column header", "TEAM"),
             Text("header_value", "Stat column header", "Z-VALUES")),

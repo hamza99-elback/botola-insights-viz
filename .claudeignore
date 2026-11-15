@@ -1,0 +1,25 @@
+.venv/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.streamlit/secrets.toml
+
+# Block datasets & generated media from bloating context
+data/
+datasets/
+*.csv
+*.parquet
+*.xlsx
+*.json
+outputs/
+exports/
+*.png
+*.jpg
+*.jpeg
+*.webp
+*.pdf
+*.ttf
+*.otf
+.env

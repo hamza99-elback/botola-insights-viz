@@ -1,0 +1,26 @@
+{
+  "name": "CAF Confederation Cup",
+  "order": 30,
+  "title": "CAF CONFEDERATION CUP",
+  "season": "2026-27",
+  "logo": "competitions/caf_confederation_cup.png",
+  "logo_drop_frame": false,
+  "_note": "Group stage 2026-27 (draw of 2026-10-28), in group order A to D. Group C has one open place: the winner of AS Douanes v CR Belouizdad (2026-11-23 and 27). Add it when known.",
+  "teams": [
+    "AL AHLY",
+    "RAJA CA",
+    "ASKO KARA",
+    "PRIMEIRO DE AGOSTO",
+    "AS FAR",
+    "AZAM FC",
+    "AL AHLI TRIPOLI",
+    "DURBAN CITY",
+    "MANIEMA UNION",
+    "SINGIDA BLACK STARS",
+    "RED ARROWS",
+    "USM ALGER",
+    "CS SFAXIEN",
+    "BLACK BULLS",
+    "REAL BAMAKO"
+  ]
+}

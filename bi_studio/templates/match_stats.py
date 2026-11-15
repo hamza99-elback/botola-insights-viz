@@ -105,6 +105,7 @@ def render_match_stats(
     home_color=None,
     away_color="#FFFFFF",
     show_guides: bool = False,
+    competition: str | None = None,
 ) -> Image.Image:
     """Match stats post: photo background, crests + logo, one stacked bar per stat.
 
@@ -113,14 +114,16 @@ def render_match_stats(
     home_color / away_color: bar colors ("#RRGGBB" or [r, g, b]); home_color=None uses the
           home team's color from teams.json.
     photo_zoom: 1.0 = photo covers the post; photo_x / photo_y: shift in pixels (+ = right / down).
+    competition: key of the competition whose logo is drawn top-left (None = Botola Pro).
     """
     teams = load_teams()
     home_rgb = _rgb(home_color, teams.get(home_team, {}).get("color", (20, 140, 60)))
     away_rgb = _rgb(away_color, (255, 255, 255))
 
     canvas = shade_and_grid(_cover(as_image(photo).convert("RGB"), photo_zoom, photo_x, photo_y))
-    if league_logo() is not None:
-        _paste_fit(canvas, league_logo(), 57, 79, 111)
+    league = league_logo(competition)
+    if league is not None:
+        _paste_fit(canvas, league, 57, 79, 111)
 
     rows = rows[:8]
     x0, y0, panel_h = _card_geometry(len(rows))

@@ -125,7 +125,7 @@ TEMPLATE = Template(
     fields=[
         Row(Text("title_white", "Title (white part)", "BALL"),
             Text("title_blue", "Title (blue part)", "POSSESSION")),
-        Text("subtitle", "Subtitle", "BOTOLA PRO 2026-27"),
+        Text("subtitle", "Subtitle", "{competition} {season}"),
         Table(
             "rows", "Ranking (up to 6 rows, in order)",
             columns=[

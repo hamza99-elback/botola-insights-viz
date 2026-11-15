@@ -24,7 +24,7 @@ import pandas as pd
 import streamlit as st
 from PIL import Image, ImageOps
 
-from .brand import background, load_teams
+from .brand import Competition, background, competition, load_competitions, load_teams
 from .fields import Color, Data, Photo, Row, Table, Team, Template, Text
 from .photo_editor import photo_editor
 from .primitives import guides
@@ -64,9 +64,63 @@ def _png(img: Image.Image) -> bytes:
 
 
 def _code_version() -> tuple[float, ...]:
-    """Modification times of the BI Studio code, so cached posts refresh after a template edit."""
+    """Modification times of the BI Studio code and data files (teams, competitions), so cached posts
+    refresh after an edit."""
     here = os.path.dirname(os.path.abspath(__file__))
-    return tuple(os.path.getmtime(p) for p in sorted(glob.glob(os.path.join(here, "**", "*.py"), recursive=True)))
+    files = [p for ext in ("*.py", "*.json") for p in glob.glob(os.path.join(here, "**", ext), recursive=True)]
+    return tuple(os.path.getmtime(p) for p in sorted(files))
+
+
+# --------------------------------------------------------------------------- competition
+class _Context:
+    """What the chosen competition changes in a template's form: its teams and default texts."""
+
+    def __init__(self, comp: Competition, t: Template):
+        self.comp = comp
+        known = load_teams()
+        self.team_names = sorted(n for n in comp.teams if n in known) or sorted(known)
+        self.team_map = _team_map(t, self.team_names, list(comp.teams))
+
+    def team(self, name):
+        """A template's sample team -> a team of this competition (unchanged if it plays in it)."""
+        return self.team_map.get(name, name)
+
+
+def _flat(t: Template):
+    for f in t.fields:
+        yield from (f.fields if isinstance(f, Row) else (f,))
+
+
+def _team_map(t: Template, team_names: list[str], ordered: list[str]) -> dict:
+    """{sample team: competition team} for the teams in the template's defaults.
+
+    The templates' samples use Botola clubs. In another competition each one is swapped for one of that
+    competition's teams (always the same one), so dropdowns and thumbnails start with valid teams.
+    """
+    samples = []
+    for f in _flat(t):
+        if isinstance(f, Team):
+            samples.append(f.default)
+        elif isinstance(f, Table):
+            samples += [r.get(c.key) for r in f.default_rows for c in f.columns if c.kind == "team"]
+    samples = [s for s in dict.fromkeys(samples) if s]
+    free = [n for n in ordered if n in team_names and n not in samples]
+    mapping = {}
+    for s in samples:
+        if s in team_names:
+            mapping[s] = s
+        elif free:
+            mapping[s] = free.pop(0)
+        elif team_names:
+            mapping[s] = team_names[0]
+    return mapping
+
+
+def _add_competition(t: Template, values: dict, comp: Competition) -> dict:
+    """Pass the competition to templates whose render() takes it (the ones that draw its logo)."""
+    if "competition" in inspect.signature(t.render).parameters:
+        values["competition"] = comp.key
+    return values
 
 
 @st.cache_resource(max_entries=8, show_spinner=False)
@@ -109,13 +163,14 @@ def _clean_rows(df: pd.DataFrame, required: list[str]) -> list[dict]:
 
 
 # --------------------------------------------------------------------------- field widgets
-def _text(f: Text, prefix: str) -> dict:
-    return {f.key: st.text_input(f.label, f.default, key=f"{prefix}_{f.key}", help=f.help)}
+def _text(f: Text, prefix: str, ctx: _Context) -> dict:
+    return {f.key: st.text_input(f.label, ctx.comp.fill(f.default), key=f"{prefix}_{f.key}", help=f.help)}
 
 
-def _team(f: Team, prefix: str, team_names: list[str]) -> dict:
-    index = team_names.index(f.default) if f.default in team_names else 0
-    return {f.key: st.selectbox(f.label, team_names, index=index, key=f"{prefix}_{f.key}", help=f.help)}
+def _team(f: Team, prefix: str, ctx: _Context) -> dict:
+    default = ctx.team(f.default)
+    index = ctx.team_names.index(default) if default in ctx.team_names else 0
+    return {f.key: st.selectbox(f.label, ctx.team_names, index=index, key=f"{prefix}_{f.key}", help=f.help)}
 
 
 def _color(f: Color, prefix: str) -> dict:
@@ -140,15 +195,21 @@ def _column_config(f: Table, team_names: list[str]) -> dict:
     return config
 
 
-def _table(f: Table, prefix: str, team_names: list[str]) -> dict:
+def _default_rows(f: Table, ctx: _Context) -> list[dict]:
+    """The table's sample rows, with their teams swapped for teams of the chosen competition."""
+    team_keys = {c.key for c in f.columns if c.kind == "team"}
+    return [{k: (ctx.team(v) if k in team_keys else v) for k, v in r.items()} for r in f.default_rows]
+
+
+def _table(f: Table, prefix: str, ctx: _Context) -> dict:
     st.markdown(f"**{f.label}**")
     keys = [c.key for c in f.columns]
-    default = pd.DataFrame([{k: r.get(k) for k in keys} for r in f.default_rows], columns=keys)
+    default = pd.DataFrame([{k: r.get(k) for k in keys} for r in _default_rows(f, ctx)], columns=keys)
     for c in f.columns:  # empty text cells as "" so they stay editable as text
         if c.kind != "number":
             default[c.key] = default[c.key].fillna("")
     df = _wide(st.data_editor, default, key=f"{prefix}_{f.key}", num_rows="dynamic",
-               column_config=_column_config(f, team_names))
+               column_config=_column_config(f, ctx.team_names))
     if f.max_rows and len(df) > f.max_rows:
         st.warning(f"Only the first {f.max_rows} rows are drawn.")
     return {f.key: _clean_rows(df, f.required)}
@@ -244,22 +305,22 @@ def _data(f: Data, prefix: str) -> dict:
     return {f.key: items}
 
 
-def _field(f, prefix: str, team_names: list[str], values: dict) -> dict:
+def _field(f, prefix: str, ctx: _Context, values: dict) -> dict:
     """Draw one field's widgets; `values` = what the fields above it returned (e.g. for guides)."""
     if isinstance(f, Row):
         out = {}
         for col, sub in zip(st.columns(len(f.fields)), f.fields):
             with col:
-                out.update(_field(sub, prefix, team_names, values))
+                out.update(_field(sub, prefix, ctx, values))
         return out
     if isinstance(f, Text):
-        return _text(f, prefix)
+        return _text(f, prefix, ctx)
     if isinstance(f, Team):
-        return _team(f, prefix, team_names)
+        return _team(f, prefix, ctx)
     if isinstance(f, Color):
         return _color(f, prefix)
     if isinstance(f, Table):
-        return _table(f, prefix, team_names)
+        return _table(f, prefix, ctx)
     if isinstance(f, Photo):
         return _photo(f, prefix, values)
     if isinstance(f, Data):
@@ -267,29 +328,37 @@ def _field(f, prefix: str, team_names: list[str], values: dict) -> dict:
     raise TypeError(f"Unknown field type: {type(f).__name__}")
 
 
-def _sample_values(t: Template) -> dict:
-    """Render arguments made from the fields' defaults (used for the catalog thumbnails)."""
+def _sample_values(t: Template, competition_key: str | None = None) -> dict:
+    """Render arguments made from the fields' defaults, for one competition (None = Botola Pro).
+
+    Used for the catalog thumbnails and the render check script.
+    """
+    ctx = _Context(competition(competition_key), t)
     photo = Image.open(SAMPLE_PHOTO).convert("RGB") if os.path.exists(SAMPLE_PHOTO) else background()
     values = {}
-    for f in t.fields:
-        for g in (f.fields if isinstance(f, Row) else (f,)):
-            if isinstance(g, Table):
-                values[g.key] = [dict(r) for r in g.default_rows]
-            elif isinstance(g, Data):
-                values[g.key] = g.sample() if g.sample else []
-            elif isinstance(g, Photo):
-                values[g.key] = photo
-                values[f"{g.key}_zoom"], values[f"{g.key}_x"], values[f"{g.key}_y"] = g.zoom[2], g.x[2], g.y[2]
-            else:
-                values[g.key] = g.default
-    return values
+    for g in _flat(t):
+        if isinstance(g, Table):
+            values[g.key] = _default_rows(g, ctx)
+        elif isinstance(g, Data):
+            values[g.key] = g.sample() if g.sample else []
+        elif isinstance(g, Photo):
+            values[g.key] = photo
+            values[f"{g.key}_zoom"], values[f"{g.key}_x"], values[f"{g.key}_y"] = g.zoom[2], g.x[2], g.y[2]
+        elif isinstance(g, Team):
+            values[g.key] = ctx.team(g.default)
+        elif isinstance(g, Text):
+            values[g.key] = ctx.comp.fill(g.default)
+        else:
+            values[g.key] = g.default
+    return _add_competition(t, values, ctx.comp)
 
 
 @st.cache_resource(show_spinner=False)
-def _thumbnail(template_key: str, code_version: tuple, _template: Template) -> bytes | None:
+def _thumbnail(template_key: str, competition_key: str, code_version: tuple, _template: Template) -> bytes | None:
     """Small JPEG of the template with its default values, or None if it can't be rendered."""
     try:
-        return _jpeg(_template.render(**_sample_values(_template)), width=THUMB_WIDTH, quality=85)
+        values = _sample_values(_template, competition_key)
+        return _jpeg(_template.render(**values), width=THUMB_WIDTH, quality=85)
     except Exception:  # noqa: BLE001 - a broken default must not break the catalog
         return None
 
@@ -307,18 +376,21 @@ def _missing(t: Template, values: dict) -> str | None:
 
 
 # --------------------------------------------------------------------------- template tab
-def _template_ui(t: Template, team_names: list[str]):
+def _template_ui(t: Template, comp: Competition):
+    ctx = _Context(comp, t)
+    prefix = f"{comp.key}_{t.key}"   # one form per competition: each keeps its own teams, texts and photo
     left, right = st.columns([1, 1], gap="large")
     with left:
         values = {}
         for f in t.fields:
-            values.update(_field(f, t.key, team_names, values))
+            values.update(_field(f, prefix, ctx, values))
 
     with right:
         message = _missing(t, values)
         if message:
             st.info(message)
             return
+        _add_competition(t, values, comp)
         show_guides = values.pop("show_guides", False)
         photo_fields = [f for f in t.fields if isinstance(f, Photo)]
         photos = {f.key: values.pop(f.key) for f in photo_fields}
@@ -329,7 +401,7 @@ def _template_ui(t: Template, team_names: list[str]):
         _wide(st.image, preview_guides if show_guides and preview_guides else preview,
               caption="Preview (1080 x 1350)")
         st.download_button("Download PNG", png, file_name=f"{t.filename(values)}.png",
-                           mime="image/png", type="primary", key=f"{t.key}_download")
+                           mime="image/png", type="primary", key=f"{prefix}_download")
 
 
 # --------------------------------------------------------------------------- catalog
@@ -337,7 +409,19 @@ def _open(key: str | None):
     st.session_state[CATALOG_KEY] = key
 
 
-def _catalog(templates: list[Template]):
+def _competition_picker() -> Competition:
+    """Dropdown of the competitions; the choice sets the teams, logo and default texts of every template."""
+    comps = load_competitions()
+    if len(comps) < 2:
+        return competition()
+    col, _ = st.columns([1, 2])
+    with col:
+        name = st.selectbox("Competition", [c.name for c in comps.values()], key="bi_competition",
+                            help="Sets the teams in the dropdowns, the competition logo and the default texts.")
+    return next((c for c in comps.values() if c.name == name), competition())
+
+
+def _catalog(templates: list[Template], comp: Competition):
     order = {}
     for t in templates:  # categories in the order of their first template
         order.setdefault(t.category, t.order)
@@ -346,7 +430,7 @@ def _catalog(templates: list[Template]):
     shown = [t for t in templates if chosen == "All" or t.category == chosen]
     version = _code_version()
     with st.spinner("Preparing template previews..."):  # only slow the first time; thumbnails are cached
-        thumbs = {t.key: _thumbnail(t.key, version, _template=t) for t in shown}
+        thumbs = {t.key: _thumbnail(t.key, comp.key, version, _template=t) for t in shown}
     per_row = 4
     for i in range(0, len(shown), per_row):
         for col, t in zip(st.columns(per_row, gap="medium"), shown[i:i + per_row]):
@@ -373,7 +457,7 @@ def _editor_header(t: Template):
 def bi_studio_page():
     st.header("BI Studio")
     st.caption("Generate Botola Insights Instagram posts (1080 x 1350 PNG).")
-    team_names = sorted(load_teams().keys())
+    comp = _competition_picker()
     templates, errors = load_templates_with_errors()
     for name, error in errors.items():
         st.error(f"Template `{name}.py` could not be loaded and is hidden: {error}\n\n"
@@ -382,7 +466,7 @@ def bi_studio_page():
         return
     current = {t.key: t for t in templates}.get(st.session_state.get(CATALOG_KEY))
     if current is None:
-        _catalog(templates)
+        _catalog(templates, comp)
         return
     _editor_header(current)
-    _template_ui(current, team_names)
+    _template_ui(current, comp)

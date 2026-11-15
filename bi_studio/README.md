@@ -4,7 +4,8 @@ Generates the Botola Insights Instagram posts (1080 x 1350 PNG) from values type
 Runs fully offline, with no AI service or subscription needed.
 
 Opened from the **BI Studio** section in the app sidebar. It starts on a catalog of templates grouped by
-category (**Match**, **Rankings**, **Players**); **Create** opens a template's editor, **← All templates** goes back:
+category (**Match**, **Rankings**, **Players**); **Create** opens a template's editor, **← All templates** goes back.
+The **Competition** dropdown at the top chooses Botola Pro, CAF Champions League, CAF Confederation Cup or AFCON 2027:
 
 ```bash
 streamlit run streamlit_app.py
@@ -36,6 +37,51 @@ img = render_top5("UP TO GW04", "SHOTS PER MATCH",
                   rows=[{"name": "S. Ganvoula", "team": "WYDAD AC", "value": "5.0"}],
                   photo="samples/ganvoula.jpg", photo_zoom=1.0, photo_x=0, photo_y=0)
 ```
+
+## Competitions
+
+The **Competition** dropdown at the top of BI Studio sets, for every template:
+
+- the **teams** offered in the team dropdowns (only that competition's teams),
+- the **logo** drawn on Match stats and Player list (a white one-color version of the competition's logo),
+- the **default texts**, e.g. the subtitle "CAF CHAMPIONS LEAGUE 2026-27".
+
+Each competition keeps its own form, so switching competition doesn't overwrite what you typed in another one.
+
+| Competition | File | Teams |
+|---|---|---|
+| Botola Pro | `competitions/botola_pro.json` | the 16 clubs of 2026-27 |
+| CAF Champions League | `competitions/caf_champions_league.json` | the 16 clubs of the 2026-27 group stage |
+| CAF Confederation Cup | `competitions/caf_confederation_cup.json` | the 2026-27 group stage (15 clubs; one place in Group C was still open on 2026-11-14) |
+| AFCON 2027 | `competitions/afcon.json` | the 48 national teams of the qualifying groups (trim to the 24 qualified teams in March 2027) |
+
+A competition file:
+
+```json
+{
+  "name": "CAF Champions League",
+  "order": 20,
+  "title": "CAF CHAMPIONS LEAGUE",
+  "season": "2026-27",
+  "logo": "competitions/caf_champions_league.png",
+  "logo_drop_frame": false,
+  "teams": ["ESPERANCE TUNIS", "RS BERKANE"]
+}
+```
+
+- `name` is shown in the dropdown, `title` is printed on posts, `order` sorts the dropdown.
+- `season` is `"2026-27"` or one year (`"2027"`).
+- `logo` is a file in `bi_studio/assets/`. Any logo works: colored and dark parts become white, white parts
+  become transparent. `logo_drop_frame: true` removes a thin outer frame (only the Botola Pro badge needs it).
+- `teams` are names from `teams.json`. A club in two competitions (RS Berkane, AS FAR...) is listed in both
+  files and has one entry and one crest in `teams.json`.
+
+**New season:** edit `season` and the `teams` list of each file. **New competition:** add a file here, its logo
+in `bi_studio/assets/competitions/`, and any missing teams (see "Adding a team").
+
+The CAF crests and the three competition logos come from Sofascore (150 px). They are sharp enough at the
+sizes used, but an HD transparent PNG with the same file name will look better in Team ranking. National
+teams use their flags (`bi_studio/assets/crests/nations/`, from flagcdn.com).
 
 ## Positioning a photo (Player top 5, Match stats)
 
@@ -73,8 +119,8 @@ stacked bar per stat (home share = home / (home + away)).
 - **Background photo:** positioned with the same editor as Player top 5.
   Zoom 1.0 = the photo covers the whole post. If you zoom out or move it past an edge, the
   gap is filled with a blurred copy of the photo. The guides mark the card, league logo and tagline.
-- **League logo (top-left):** the Botola Pro logo from `bi_studio/assets/botolapro_logo.png`, turned
-  into a white one-color version automatically. Skipped if the file is missing.
+- **League logo (top-left):** the chosen competition's logo (Botola Pro: `bi_studio/assets/botolapro_logo.png`),
+  turned into a white one-color version automatically. Skipped if the file is missing.
 
 ## Player stats
 
@@ -102,7 +148,7 @@ Top 10 players for one stat: list panel on the left (the first row is highlighte
   Long names and values shrink to fit.
 - **Footnote:** the small line above the tagline (e.g. "* z-value shows ..."). Leave it empty to hide it.
 - **Photo:** positioned with the photo editor; it only shows right of the list panel.
-- **Logos:** the Botola Pro logo top-right (white version of `bi_studio/assets/botolapro_logo.png`), and an
+- **Logos:** the chosen competition's logo top-right (white version), and an
   optional `bi_studio/assets/partner_logo.png` bottom-right, next to the Botola Insights logo, when the file exists.
 - The big text uses Bebas Neue squeezed to 86% width to match the design's narrower letters.
 
@@ -126,16 +172,18 @@ Crests are zoomed and clipped into the badge shape. Each team has default settin
 
 Leave a cell empty to use the team's default.
 
-## Adding a club
+## Adding a team
 
-1. Put its transparent PNG crest in `bi_studio/assets/crests/` (e.g. `husa.png`).
-2. Add a line to `bi_studio/teams.json`:
+1. Put its transparent PNG crest in `bi_studio/assets/crests/` (e.g. `husa.png`). A national team's flag goes in
+   `bi_studio/assets/crests/nations/` (e.g. `ma.png`), and its entry uses `"crest": "nations/ma.png"` and `"crest_zoom": 1.0`.
+2. Add a line to `bi_studio/teams.json` (one list for all competitions):
    ```json
    "HUS AGADIR": {"crest": "husa.png", "color": [225, 40, 45], "crest_zoom": 1.18, "crest_focus_y": 0.5}
    ```
    `color` is the accent line under the team's card (RGB).
+3. Add its name to the `teams` list of each competition it plays in (`bi_studio/competitions/*.json`).
 
-The club then appears in the Team dropdown of both tables.
+The team then appears in the team dropdowns when that competition is chosen.
 
 ## Adding a template
 
@@ -172,6 +220,7 @@ TEMPLATE = Template(
     filename=lambda v: slug(v["title"]),
     fields=[                            # each field's key = a render() argument
         Text("title", "Title", "RAJA 2-1 WYDAD"),
+        Text("subtitle", "Subtitle", "{competition} {season}"),   # -> "BOTOLA PRO 2026-27"
         Table("rows", "Stats", columns=[Column("team", "Team", kind="team"), Column("value", "Value")],
               default_rows=[], required=["team", "value"], max_rows=6),
     ],
@@ -182,11 +231,11 @@ Field types (`bi_studio/fields.py`):
 
 | Field | Form widget | Passed to `render()` |
 |---|---|---|
-| `Text(key, label, default)` | text input | `key=str` |
-| `Team(key, label, default)` | club dropdown (from `teams.json`) | `key=str` |
+| `Text(key, label, default)` | text input. The default may use `{competition}`, `{season}` (2026-27), `{season_long}` (2026-2027), `{season_short}` (26/27) | `key=str` |
+| `Team(key, label, default)` | team dropdown (the chosen competition's teams) | `key=str` |
 | `Color(key, label, default)` | color picker; with `default=None` it is optional (checkbox) | `key="#RRGGBB"` or `None` |
 | `Row(...)` | puts `Text` / `Team` / `Color` fields side by side | each field's value |
-| `Table(key, label, columns, default_rows, required, max_rows)` | editable table; a `Column` is `text`, `team` (club dropdown) or `number` | `key=list[dict]`, one dict per filled row |
+| `Table(key, label, columns, default_rows, required, max_rows)` | editable table; a `Column` is `text`, `team` (team dropdown) or `number` | `key=list[dict]`, one dict per filled row |
 | `Data(key, label, keys=(...), sample=..., validate=...)` | JSON file upload or paste, with error messages | `key=list` (the list found under one of `keys`) |
 | `Photo(key, label, placement=..., guides=...)` | upload + drag-and-zoom editor + fine-tune sliders | `key` (PIL image), `key_zoom`, `key_x`, `key_y` |
 
@@ -203,6 +252,11 @@ def guide_boxes(values):              # areas to keep faces out of, in post pixe
 Photo("photo", "Photo", placement=PLACEMENT, guides=guide_boxes)
 ```
 
+Defaults are written with Botola clubs. In another competition the page swaps them for that competition's teams.
+
+To draw the competition's logo, give `render()` a `competition: str | None = None` argument and call
+`league_logo(competition)` (from `brand.py`); the page passes the chosen competition's key.
+
 Use `fit_text()` for any text whose length depends on the input, so long names shrink and then
 end with "…" instead of overflowing.
 
@@ -210,10 +264,11 @@ end with "…" instead of overflowing.
 
 - `bi_studio/templates/`: one file per template (`team_ranking.py`, `player_top5.py`, `match_stats.py`), auto-registered
 - `bi_studio/fields.py`: the field types a template declares
-- `bi_studio/brand.py`: post size, colors, tagline, fonts, logo, background, clubs
+- `bi_studio/brand.py`: post size, colors, tagline, fonts, logo, background, competitions, teams
+- `bi_studio/competitions/`: one JSON file per competition (texts, logo, teams)
 - `bi_studio/primitives.py`: shared drawing helpers (`fit_text`, letter-spaced text, tagline, guides)
 - `bi_studio/page.py`: the Streamlit page (`bi_studio_page()`): template catalog, and an editor built from the chosen template's fields; caches finished posts and thumbnails
 - `bi_studio/photo_editor/`: the drag-and-zoom photo editor (Streamlit component, plain HTML/JS, no build step)
-- `bi_studio/teams.json`: clubs, crests, colors, crest crop defaults
-- `bi_studio/assets/`: fonts (Montserrat, Bebas Neue, SIL Open Font License), logo, background, crests
+- `bi_studio/teams.json`: every team of every competition (crest, color, crest crop defaults)
+- `bi_studio/assets/`: fonts (Montserrat, Bebas Neue, SIL Open Font License), logo, background, crests, flags, competition logos
 - `samples/ganvoula.jpg`: sample photo for testing
