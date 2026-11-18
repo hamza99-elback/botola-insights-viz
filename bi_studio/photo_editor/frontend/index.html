@@ -63,9 +63,9 @@ function rot(dx, dy, deg) {   // rotate a vector clockwise (screen y points down
   return [dx * c - dy * s, dx * s + dy * c];
 }
 function clampState(s) {
-  const L = args.limits;
+  const L = args.limits, A = L.angle || [-180, 180];   // an older server sends no angle limits
   return { zoom: clamp(s.zoom, L.zoom[0], L.zoom[1]), x: clamp(s.x, L.x[0], L.x[1]), y: clamp(s.y, L.y[0], L.y[1]),
-           angle: clamp(wrap(s.angle), L.angle[0], L.angle[1]) };
+           angle: clamp(wrap(s.angle || 0), A[0], A[1]) };
 }
 function center(b) { return [b.left + b.w / 2, b.top + b.h / 2]; }
 function stateAt(zoom, cx, cy, angle) {     // state whose photo has this zoom, center and angle
