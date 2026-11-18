@@ -93,19 +93,26 @@ safe areas (pink boxes) and the photo's outline with corner handles:
 | **Drag the photo** | Moves it. The part outside the post is shown dimmed. |
 | **Scroll** (or trackpad pinch) | Zooms in/out around the cursor. |
 | **Drag a corner handle** | Resizes; the opposite corner stays put. |
-| **Double-click** | Back to the default placement. |
+| **Drag the round handle** (above the photo) | Rotates around the photo's center. It snaps to 0 / 90 / 180°; hold Shift for 15° steps. |
+| **Shift + scroll** | Rotates 1° per notch. |
+| **Double-click** | Back to the default placement (rotation 0). |
 
 The preview on the right re-renders when you release the mouse (or stop scrolling).
 Keep faces out of the pink boxes; they are never in the downloaded PNG.
 
-**Fine-tune position (exact values)** under the editor has Zoom / Horizontal / Vertical
-sliders, synced with the editor, and **Reset position**. Zoom 1.0 = the template's default
-size; Horizontal / Vertical are shifts in post pixels (post is 1080 x 1350; negative = left / up).
-When a photo looks right, note the three values: a photo from the same photographer usually
-needs similar values next time.
+**Fine-tune position (exact values)** under the editor has Zoom / Horizontal / Vertical /
+Rotation sliders, synced with the editor, **↺ 90°** / **↻ 90°** buttons and **Reset position**.
+Zoom 1.0 = the template's default size; Horizontal / Vertical are shifts in post pixels (post is
+1080 x 1350; negative = left / up); Rotation is in degrees (+ = clockwise). When a photo looks
+right, note the values: a photo from the same photographer usually needs similar values next time.
 
-Without the UI, pass the same three settings as `photo_zoom`, `photo_x` and `photo_y` to the
-render function (`render_top5`, `render_match_stats`).
+A rotated photo leaves empty corners; they get a blurred copy of the photo (like any gap). Zoom in
+a little if a corner shows inside the post.
+
+Without the UI, pass the same settings as `photo_zoom`, `photo_x` and `photo_y` to the render
+function (`render_top5`, `render_match_stats`). To rotate, first call
+`primitives.rotate_photo(photo, PLACEMENT, zoom, x, y, angle)`: it returns the turned photo and the
+zoom / x / y to pass instead. Templates never see the angle.
 
 ## Match stats
 
@@ -237,7 +244,7 @@ Field types (`bi_studio/fields.py`):
 | `Row(...)` | puts `Text` / `Team` / `Color` fields side by side | each field's value |
 | `Table(key, label, columns, default_rows, required, max_rows)` | editable table; a `Column` is `text`, `team` (team dropdown) or `number` | `key=list[dict]`, one dict per filled row |
 | `Data(key, label, keys=(...), sample=..., validate=...)` | JSON file upload or paste, with error messages | `key=list` (the list found under one of `keys`) |
-| `Photo(key, label, placement=..., guides=...)` | upload + drag-and-zoom editor + fine-tune sliders | `key` (PIL image), `key_zoom`, `key_x`, `key_y` |
+| `Photo(key, label, placement=..., guides=...)` | upload + drag / zoom / rotate editor + fine-tune sliders (rotation is applied by the page) | `key` (PIL image), `key_zoom`, `key_x`, `key_y` |
 
 For a `Photo`, declare where it sits and what to keep clear, and use the same `Placement`
 in the render function so the editor matches the post exactly:

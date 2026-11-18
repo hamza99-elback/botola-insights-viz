@@ -7,18 +7,20 @@
                font-family: "Source Sans Pro", system-ui, sans-serif; }
   canvas { display: block; width: 100%; touch-action: none; cursor: grab; border-radius: 6px; }
   canvas.grabbing { cursor: grabbing; }
-  canvas.resize-nwse { cursor: nwse-resize; }
-  canvas.resize-nesw { cursor: nesw-resize; }
+  canvas.resize { cursor: nwse-resize; }
+  canvas.rotate { cursor: alias; }
   #hint { font-size: 12px; opacity: 0.7; margin: 6px 0 2px; }
 </style>
 </head>
 <body>
 <canvas id="c"></canvas>
-<div id="hint">Drag to move · scroll or drag a corner to resize · double-click to reset</div>
+<div id="hint">Drag to move · scroll or drag a corner to resize · drag the round handle or Shift+scroll to rotate
+  (Shift while dragging = 15° steps) · double-click to reset</div>
 <script>
-// Drag-and-zoom photo editor for BI Studio.
+// Drag, zoom and rotate photo editor for BI Studio.
 // Talks to Streamlit with the custom-component postMessage protocol (no build step needed).
-// Photo placement mirrors bi_studio.fields.Placement.box() so the editor matches the render.
+// Photo placement mirrors bi_studio.fields.Placement.box() so the editor matches the render;
+// the rotation turns the photo around its center (primitives.rotate_photo does the same in Python).
 
 const Streamlit = {
   send(type, data) { window.parent.postMessage(Object.assign({ isStreamlitMessage: true, type }, data), "*"); },
@@ -29,18 +31,21 @@ const Streamlit = {
 
 const MARGIN = 0.18;          // room around the post (fraction of post width) to see/grab the overflow
 const HANDLE = 7;             // corner handle half-size, css px
+const ROT_R = 9;              // rotate handle radius, css px
+const ROT_GAP = 30;           // distance of the rotate handle above the photo's top edge, css px
+const SNAP = 3;               // while rotating, snap to 0 / 90 / 180 / 270 within this many degrees
 const canvas = document.getElementById("c");
 const ctx = canvas.getContext("2d");
 
 let args = null;              // last args from Python
 let img = null, imageId = null;
-let state = { zoom: 1, x: 0, y: 0 };
-let drag = null;              // { mode: "pan" | "resize", ... } while the pointer is down
+let state = { zoom: 1, x: 0, y: 0, angle: 0 };
+let drag = null;              // { mode: "pan" | "resize" | "rotate", ... } while the pointer is down
 let wheelTimer = null;
 let lastHeight = 0;
 
 // ---------------------------------------------------------------- geometry (post pixels)
-function place(s) {
+function place(s) {           // unrotated box of the photo
   const p = args.placement;
   const ph = Math.max(p.min_height, p.base_height * s.zoom);
   const pw = args.img_w * ph / args.img_h;
@@ -51,9 +56,29 @@ function offsetsFor(left, top, pw, ph) {   // inverse of place(): x / y that put
   return { x: left - (p.anchor[0] - p.pivot[0] * pw), y: top - (p.anchor[1] - p.pivot[1] * ph) };
 }
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+const rad = (deg) => deg * Math.PI / 180;
+const wrap = (deg) => ((deg + 180) % 360 + 360) % 360 - 180;     // -> [-180, 180)
+function rot(dx, dy, deg) {   // rotate a vector clockwise (screen y points down)
+  const a = rad(deg), c = Math.cos(a), s = Math.sin(a);
+  return [dx * c - dy * s, dx * s + dy * c];
+}
 function clampState(s) {
   const L = args.limits;
-  return { zoom: clamp(s.zoom, L.zoom[0], L.zoom[1]), x: clamp(s.x, L.x[0], L.x[1]), y: clamp(s.y, L.y[0], L.y[1]) };
+  return { zoom: clamp(s.zoom, L.zoom[0], L.zoom[1]), x: clamp(s.x, L.x[0], L.x[1]), y: clamp(s.y, L.y[0], L.y[1]),
+           angle: clamp(wrap(s.angle), L.angle[0], L.angle[1]) };
+}
+function center(b) { return [b.left + b.w / 2, b.top + b.h / 2]; }
+function stateAt(zoom, cx, cy, angle) {     // state whose photo has this zoom, center and angle
+  const nb = place({ zoom, x: 0, y: 0 });
+  const o = offsetsFor(cx - nb.w / 2, cy - nb.h / 2, nb.w, nb.h);
+  return clampState({ zoom, x: o.x, y: o.y, angle });
+}
+function cornersOf(b, angle) {   // post coords of the rotated corners: top-left, top-right, bottom-left, bottom-right
+  const [cx, cy] = center(b);
+  return [[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([sx, sy]) => {
+    const [dx, dy] = rot(sx * b.w / 2, sy * b.h / 2, angle);
+    return [cx + dx, cy + dy];
+  });
 }
 
 // ---------------------------------------------------------------- view (post <-> css px)
@@ -67,6 +92,13 @@ const toCss = (v, px, py) => [(px + v.m) * v.s, (py + v.m) * v.s];
 function toPost(ev) {
   const r = canvas.getBoundingClientRect(), v = view();
   return { x: (ev.clientX - r.left) / v.s - v.m, y: (ev.clientY - r.top) / v.s - v.m };
+}
+function rotHandle(v) {          // css position of the rotate handle (kept inside the canvas) + edge anchor
+  const b = place(state), [cx, cy] = toCss(v, ...center(b));
+  const [ex, ey] = rot(0, -b.h * v.s / 2, state.angle);
+  const [hx, hy] = rot(0, -(b.h * v.s / 2 + ROT_GAP), state.angle);
+  const pad = ROT_R + 3;
+  return { x: clamp(cx + hx, pad, v.cssW - pad), y: clamp(cy + hy, pad, v.cssH - pad), ex: cx + ex, ey: cy + ey };
 }
 
 function layout() {
@@ -82,6 +114,15 @@ function layout() {
 }
 
 // ---------------------------------------------------------------- drawing
+function drawPhoto(v, b) {
+  const [cx, cy] = toCss(v, ...center(b));
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(rad(state.angle));
+  ctx.drawImage(img, -b.w * v.s / 2, -b.h * v.s / 2, b.w * v.s, b.h * v.s);
+  ctx.restore();
+}
+
 function draw() {
   if (!args) return;
   const v = view(), [PW, PH] = args.post;
@@ -90,18 +131,17 @@ function draw() {
   ctx.fillRect(0, 0, v.cssW, v.cssH);
 
   const b = place(state);
-  const [bx, by] = toCss(v, b.left, b.top), bw = b.w * v.s, bh = b.h * v.s;
   const [px0, py0] = toCss(v, 0, 0), pw = PW * v.s, ph = PH * v.s;
 
   ctx.fillStyle = args.navy;                       // post background where the photo doesn't reach
   ctx.fillRect(px0, py0, pw, ph);
   if (img && img.complete) {
     ctx.globalAlpha = 0.3;                         // overflow outside the post, dimmed
-    ctx.drawImage(img, bx, by, bw, bh);
+    drawPhoto(v, b);
     ctx.globalAlpha = 1;
     ctx.save();
     ctx.beginPath(); ctx.rect(px0, py0, pw, ph); ctx.clip();
-    ctx.drawImage(img, bx, by, bw, bh);
+    drawPhoto(v, b);
     ctx.restore();
   }
 
@@ -116,52 +156,67 @@ function draw() {
   ctx.strokeStyle = "rgba(255, 255, 255, 0.9)"; ctx.lineWidth = 1;   // post frame
   ctx.strokeRect(px0 + 0.5, py0 + 0.5, pw - 1, ph - 1);
 
+  const cs = cornersOf(b, state.angle).map(([x, y]) => toCss(v, x, y));
   ctx.setLineDash([5, 4]);                         // photo outline + corner handles
   ctx.strokeStyle = "rgba(25, 183, 244, 0.9)";
-  ctx.strokeRect(bx, by, bw, bh);
+  ctx.beginPath();
+  for (const i of [0, 1, 3, 2]) ctx.lineTo(cs[i][0], cs[i][1]);
+  ctx.closePath(); ctx.stroke();
   ctx.setLineDash([]);
   ctx.fillStyle = "#19b7f4";
-  for (const [cx, cy] of corners(bx, by, bw, bh)) ctx.fillRect(cx - HANDLE, cy - HANDLE, 2 * HANDLE, 2 * HANDLE);
+  for (const [cx, cy] of cs) ctx.fillRect(cx - HANDLE, cy - HANDLE, 2 * HANDLE, 2 * HANDLE);
+
+  const h = rotHandle(v);                          // rotate handle: a stem from the top edge + a ring
+  ctx.strokeStyle = "#19b7f4"; ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.moveTo(h.ex, h.ey); ctx.lineTo(h.x, h.y); ctx.stroke();
+  ctx.beginPath(); ctx.arc(h.x, h.y, ROT_R, 0, 2 * Math.PI);
+  ctx.fillStyle = "#0b1220"; ctx.fill();
+  ctx.lineWidth = 2; ctx.stroke();
+  ctx.beginPath(); ctx.arc(h.x, h.y, ROT_R - 4, rad(-60), rad(210));   // little turning arrow
+  ctx.lineWidth = 1.5; ctx.stroke();
 
   ctx.fillStyle = "rgba(255, 255, 255, 0.85)";     // current values
   ctx.font = "12px system-ui, sans-serif";
-  ctx.fillText(`zoom ${state.zoom.toFixed(2)}   x ${Math.round(state.x)}   y ${Math.round(state.y)}`, 8, 16);
+  ctx.fillText(`zoom ${state.zoom.toFixed(2)}   x ${Math.round(state.x)}   y ${Math.round(state.y)}   ` +
+               `rotation ${(+state.angle.toFixed(1))}°`, 8, 16);
 }
-const corners = (x, y, w, h) => [[x, y], [x + w, y], [x, y + h], [x + w, y + h]];
 
-function cornerAt(ev) {   // index of the handle under the pointer, or -1
-  const r = canvas.getBoundingClientRect(), v = view(), b = place(state);
-  const [bx, by] = toCss(v, b.left, b.top);
-  const cs = corners(bx, by, b.w * v.s, b.h * v.s);
+function hit(ev) {   // what is under the pointer: { kind: "rotate" } | { kind: "corner", i } | null
+  const r = canvas.getBoundingClientRect(), v = view();
   const mx = ev.clientX - r.left, my = ev.clientY - r.top;
-  return cs.findIndex(([cx, cy]) => Math.abs(mx - cx) <= HANDLE + 4 && Math.abs(my - cy) <= HANDLE + 4);
+  const h = rotHandle(v);
+  if (Math.hypot(mx - h.x, my - h.y) <= ROT_R + 4) return { kind: "rotate" };
+  const cs = cornersOf(place(state), state.angle).map(([x, y]) => toCss(v, x, y));
+  const i = cs.findIndex(([cx, cy]) => Math.abs(mx - cx) <= HANDLE + 4 && Math.abs(my - cy) <= HANDLE + 4);
+  return i >= 0 ? { kind: "corner", i } : null;
 }
 
 // ---------------------------------------------------------------- editing
 function zoomAbout(p, zoom) {   // change zoom keeping the post point p under the cursor
-  const b = place(state);
-  const u = (p.x - b.left) / b.w, w = (p.y - b.top) / b.h;
-  const next = clampState({ ...state, zoom });
-  const nb = place({ ...next, x: 0, y: 0 });
-  const o = offsetsFor(p.x - u * nb.w, p.y - w * nb.h, nb.w, nb.h);
-  state = clampState({ zoom: next.zoom, x: o.x, y: o.y });
+  const b = place(state), [cx, cy] = center(b);
+  const z = clampState({ ...state, zoom }).zoom;
+  const k = place({ zoom: z, x: 0, y: 0 }).h / b.h;
+  state = stateAt(z, p.x - (p.x - cx) * k, p.y - (p.y - cy) * k, state.angle);
 }
 
 function commit() {
   clearTimeout(wheelTimer);
   wheelTimer = null;   // renders from Python may update the state again
-  state ={ zoom: Math.round(state.zoom * 100) / 100, x: Math.round(state.x), y: Math.round(state.y) };
+  state = { zoom: Math.round(state.zoom * 100) / 100, x: Math.round(state.x), y: Math.round(state.y),
+            angle: Math.round(state.angle * 2) / 2 };
   draw();
-  Streamlit.setValue({ zoom: state.zoom, x: state.x, y: state.y, seq: Date.now() });
+  Streamlit.setValue({ zoom: state.zoom, x: state.x, y: state.y, angle: state.angle, seq: Date.now() });
 }
 
 canvas.addEventListener("pointerdown", (ev) => {
   if (!args) return;
   canvas.setPointerCapture(ev.pointerId);
-  const p = toPost(ev), c = cornerAt(ev), b = place(state);
-  if (c >= 0) {   // resize: the opposite corner stays where it is
-    const fx = c % 2 === 0 ? b.left + b.w : b.left, fy = c < 2 ? b.top + b.h : b.top;
-    drag = { mode: "resize", fx, fy, moved: false };
+  const p = toPost(ev), h = hit(ev), b = place(state), [cx, cy] = center(b);
+  if (h && h.kind === "rotate") {
+    drag = { mode: "rotate", c: [cx, cy], a0: Math.atan2(p.y - cy, p.x - cx), ang0: state.angle, moved: false };
+  } else if (h) {       // resize: the opposite corner stays where it is
+    const i = h.i, f = cornersOf(b, state.angle)[3 - i];
+    drag = { mode: "resize", f, sx: i % 2 === 0 ? -1 : 1, sy: i < 2 ? -1 : 1, moved: false };
   } else {
     drag = { mode: "pan", p0: p, s0: { ...state }, moved: false };
     canvas.classList.add("grabbing");
@@ -171,23 +226,34 @@ canvas.addEventListener("pointerdown", (ev) => {
 canvas.addEventListener("pointermove", (ev) => {
   if (!args) return;
   if (!drag) {   // cursor feedback over handles
-    const c = cornerAt(ev);
-    canvas.className = c < 0 ? "" : (c === 0 || c === 3 ? "resize-nwse" : "resize-nesw");
+    const h = hit(ev);
+    canvas.className = !h ? "" : (h.kind === "rotate" ? "rotate" : "resize");
     return;
   }
   const p = toPost(ev);
   if (drag.mode === "pan") {
     state = clampState({ ...state, x: drag.s0.x + p.x - drag.p0.x, y: drag.s0.y + p.y - drag.p0.y });
+  } else if (drag.mode === "rotate") {
+    const [cx, cy] = drag.c;
+    let a = wrap(drag.ang0 + (Math.atan2(p.y - cy, p.x - cx) - drag.a0) * 180 / Math.PI);
+    if (ev.shiftKey) a = Math.round(a / 15) * 15;
+    else {
+      const q = Math.round(a / 90) * 90;
+      if (Math.abs(a - q) <= SNAP) a = q;
+    }
+    const b = place(state), [bx, by] = center(b);   // turn around the photo's center
+    state = stateAt(state.zoom, bx, by, a);
   } else {
+    // pointer in the photo's own (unrotated) frame, measured from the fixed corner
+    const [fx, fy] = drag.f;
+    const [lx, ly] = rot(p.x - fx, p.y - fy, -state.angle);
     const aspect = args.img_w / args.img_h;
-    let w = Math.max(Math.abs(p.x - drag.fx), Math.abs(p.y - drag.fy) * aspect, 20);
+    const w = Math.max(Math.abs(lx), Math.abs(ly) * aspect, 20);
     const zoom = clamp(Math.max(args.placement.min_height, w / aspect) / args.placement.base_height,
                        args.limits.zoom[0], args.limits.zoom[1]);
     const nb = place({ zoom, x: 0, y: 0 });
-    const left = p.x < drag.fx ? drag.fx - nb.w : drag.fx;
-    const top = p.y < drag.fy ? drag.fy - nb.h : drag.fy;
-    const o = offsetsFor(left, top, nb.w, nb.h);
-    state = clampState({ zoom, x: o.x, y: o.y });
+    const [dx, dy] = rot(drag.sx * nb.w / 2, drag.sy * nb.h / 2, state.angle);
+    state = stateAt(zoom, fx + dx, fy + dy, state.angle);
   }
   drag.moved = true;
   draw();
@@ -204,7 +270,13 @@ canvas.addEventListener("pointercancel", endDrag);
 canvas.addEventListener("wheel", (ev) => {
   if (!args) return;
   ev.preventDefault();
-  zoomAbout(toPost(ev), state.zoom * Math.exp(-ev.deltaY * 0.0015));
+  if (ev.shiftKey) {   // Shift+scroll: rotate 1° per notch (some browsers report Shift+scroll as deltaX)
+    const d = ev.deltaY || ev.deltaX;
+    const b = place(state), [cx, cy] = center(b);
+    state = stateAt(state.zoom, cx, cy, state.angle + Math.sign(d));
+  } else {
+    zoomAbout(toPost(ev), state.zoom * Math.exp(-ev.deltaY * 0.0015));
+  }
   draw();
   clearTimeout(wheelTimer);
   wheelTimer = setTimeout(commit, 350);   // send once the wheel stops
@@ -228,7 +300,7 @@ window.addEventListener("message", (ev) => {
     img.onload = draw;
     img.src = args.image;
   }
-  if (!drag && !wheelTimer) state = { zoom: args.zoom, x: args.x, y: args.y };
+  if (!drag && !wheelTimer) state = { zoom: args.zoom, x: args.x, y: args.y, angle: args.angle || 0 };
   layout();
 });
 window.addEventListener("resize", layout);

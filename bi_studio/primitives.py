@@ -104,6 +104,45 @@ def photo_backdrop(photo: Image.Image, size: tuple[int, int], darken: float = 0.
     return small.resize((w, h), Image.BILINEAR)
 
 
+def rotate_photo(photo: Image.Image, placement, zoom: float, x: float, y: float,
+                 angle: float) -> tuple[Image.Image, float, int, int]:
+    """Rotate the photo by `angle` degrees (+ = clockwise) around its center, at the same scale.
+
+    Returns (rotated photo, zoom, x, y) to pass to a template instead of the originals: the rotated
+    photo is bigger (it holds the tilted corners), and the new zoom / x / y keep the photo's scale
+    and center where Placement.box() put the unrotated one. The empty corners get a blurred copy of
+    the photo (photo_backdrop) behind a softened edge, so they read as part of the photo.
+    """
+    if not angle % 360:
+        return photo, zoom, int(x), int(y)
+    rotated = rotated_image(photo, angle)
+    return (rotated, *rotated_placement(placement, photo.size, rotated.size, zoom, x, y))
+
+
+def rotated_image(photo: Image.Image, angle: float) -> Image.Image:
+    """The photo turned `angle` degrees clockwise, on a canvas big enough for its tilted corners
+    (filled with a blurred copy of the photo, behind a softened edge)."""
+    rot = photo.convert("RGBA").rotate(-angle, Image.BICUBIC, expand=True)
+    rw, rh = rot.size
+    mask = rot.getchannel("A").filter(ImageFilter.GaussianBlur(max(2, 0.008 * max(rw, rh))))
+    out = photo_backdrop(photo, (rw, rh))
+    out.paste(rot.convert("RGB"), (0, 0), mask)
+    return out
+
+
+def rotated_placement(placement, size: tuple[int, int], rotated_size: tuple[int, int],
+                      zoom: float, x: float, y: float) -> tuple[float, int, int]:
+    """zoom / x / y that put the rotated photo at the same scale and center as the original."""
+    (w, h), (rw, rh) = size, rotated_size
+    left, top, pw, ph = placement.box(w, h, zoom, x, y)
+    cx, cy, scale = left + pw / 2, top + ph / 2, ph / h
+    z = rh * scale / placement.base_height(rw, rh)
+    _, _, npw, nph = placement.box(rw, rh, z, 0, 0)
+    nx = cx - npw / 2 - (int(placement.anchor[0]) - int(placement.pivot[0] * npw))
+    ny = cy - nph / 2 - (int(placement.anchor[1]) - int(placement.pivot[1] * nph))
+    return z, round(nx), round(ny)
+
+
 def blend_photo(canvas: Image.Image, photo: Image.Image, box: tuple[int, int, int, int],
                 fade: Image.Image | None = None, soft_edge: int = 30) -> Image.Image:
     """Blend photo (any size) into canvas at box = (left, top, width, height) from Placement.box().

@@ -105,7 +105,8 @@ class Placement:
 class Photo:
     """Image upload, positioned with a drag-and-zoom editor (plus fine-tune sliders).
 
-    -> render(key=file, key_zoom=float, key_x=int, key_y=int).
+    -> render(key=file, key_zoom=float, key_x=int, key_y=int). A rotation set in the editor is applied by
+    the page before render() (primitives.rotate_photo), so templates never see the angle.
     guides: optional function values -> list of Box. The boxes are shown in the editor and,
             when "Show safe-area guides" is ticked, on the preview (never in the download).
     """
@@ -118,6 +119,7 @@ class Photo:
     zoom: tuple[float, float, float, float] = (0.5, 2.5, 1.0, 0.01)  # min, max, default, step
     x: tuple[int, int, int, int] = (-600, 600, 0, 1)
     y: tuple[int, int, int, int] = (-800, 600, 0, 1)
+    angle: tuple[float, float, float, float] = (-180.0, 180.0, 0.0, 0.5)  # degrees, + = clockwise
 
 
 @dataclass(frozen=True)

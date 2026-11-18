@@ -27,7 +27,7 @@ from PIL import Image, ImageOps
 from .brand import Competition, background, competition, load_competitions, load_teams
 from .fields import Color, Data, Photo, Row, Table, Team, Template, Text
 from .photo_editor import photo_editor
-from .primitives import guides
+from .primitives import guides, rotated_image, rotated_placement
 from .templates import load_templates_with_errors
 
 MAX_PHOTO_SIDE = 3600   # enough for zoom 2.5 on a full-height photo; bigger uploads are shrunk
@@ -137,6 +137,12 @@ def _load_photo(data: bytes) -> tuple[Image.Image, str, str]:
     return img, url, hashlib.sha1(data).hexdigest()
 
 
+@st.cache_resource(max_entries=4, show_spinner=False)
+def _rotated_photo(photo_id: str, angle: float, _photo: Image.Image) -> Image.Image:
+    """The uploaded photo turned by `angle` degrees (cached: rotating a big photo takes a moment)."""
+    return rotated_image(_photo, angle)
+
+
 @st.cache_data(max_entries=32, show_spinner=False)
 def _render_cached(template_key: str, values: dict, photo_ids: dict, boxes: list, code_version: tuple,
                    _template: Template, _photos: dict) -> tuple[bytes, bytes | None, bytes]:
@@ -216,14 +222,19 @@ def _table(f: Table, prefix: str, ctx: _Context) -> dict:
 
 
 def _photo_keys(f: Photo, k: str) -> tuple[dict, dict]:
-    """Session-state keys of the zoom / x / y values, and their defaults."""
-    keys = {"zoom": f"{k}_zoom", "x": f"{k}_x", "y": f"{k}_y"}
-    defaults = {"zoom": float(f.zoom[2]), "x": int(f.x[2]), "y": int(f.y[2])}
+    """Session-state keys of the zoom / x / y / angle values, and their defaults."""
+    keys = {"zoom": f"{k}_zoom", "x": f"{k}_x", "y": f"{k}_y", "angle": f"{k}_angle"}
+    defaults = {"zoom": float(f.zoom[2]), "x": int(f.x[2]), "y": int(f.y[2]), "angle": float(f.angle[2])}
     return keys, defaults
 
 
+def _wrap_angle(a: float) -> float:
+    """Angle in degrees -> the same angle in [-180, 180)."""
+    return float((a + 180) % 360 - 180)
+
+
 def _apply_editor_event(event, f: Photo, k: str) -> bool:
-    """Copy a new editor change into the zoom / x / y values. Returns True if it was new."""
+    """Copy a new editor change into the zoom / x / y / angle values. Returns True if it was new."""
     if not event or event.get("seq") == st.session_state.get(f"{k}_seq"):
         return False
     keys, _ = _photo_keys(f, k)
@@ -231,6 +242,7 @@ def _apply_editor_event(event, f: Photo, k: str) -> bool:
     st.session_state[keys["zoom"]] = float(min(max(event["zoom"], f.zoom[0]), f.zoom[1]))
     st.session_state[keys["x"]] = int(min(max(event["x"], f.x[0]), f.x[1]))
     st.session_state[keys["y"]] = int(min(max(event["y"], f.y[0]), f.y[1]))
+    st.session_state[keys["angle"]] = float(min(max(_wrap_angle(event.get("angle", 0)), f.angle[0]), f.angle[1]))
     return True
 
 
@@ -238,6 +250,11 @@ def _reset_position(f: Photo, k: str):
     keys, defaults = _photo_keys(f, k)
     for name, key in keys.items():
         st.session_state[key] = defaults[name]
+
+
+def _turn(f: Photo, k: str, degrees: float):
+    key = _photo_keys(f, k)[0]["angle"]
+    st.session_state[key] = _wrap_angle(st.session_state[key] + degrees)
 
 
 def _photo(f: Photo, prefix: str, values: dict) -> dict:
@@ -257,6 +274,7 @@ def _photo(f: Photo, prefix: str, values: dict) -> dict:
         event = photo_editor(
             f, url, photo_id, photo.size,
             st.session_state[keys["zoom"]], st.session_state[keys["x"]], st.session_state[keys["y"]],
+            st.session_state[keys["angle"]],
             f.guides(values) if f.guides else [], key=f"{k}_editor",
         )
         if _apply_editor_event(event, f, k):
@@ -266,10 +284,20 @@ def _photo(f: Photo, prefix: str, values: dict) -> dict:
         st.slider("Zoom", f.zoom[0], f.zoom[1], step=f.zoom[3], key=keys["zoom"])
         st.slider("Horizontal (← left / right →)", f.x[0], f.x[1], step=f.x[3], key=keys["x"])
         st.slider("Vertical (↑ up / down ↓)", f.y[0], f.y[1], step=f.y[3], key=keys["y"])
-        st.button("Reset position", key=f"{k}_reset", on_click=_reset_position, args=(f, k))
+        st.slider("Rotation (degrees, + = clockwise)", f.angle[0], f.angle[1], step=f.angle[3], key=keys["angle"])
+        c1, c2, c3 = st.columns(3)
+        c1.button("↺ 90°", key=f"{k}_turn_left", on_click=_turn, args=(f, k, -90), use_container_width=True)
+        c2.button("↻ 90°", key=f"{k}_turn_right", on_click=_turn, args=(f, k, 90), use_container_width=True)
+        c3.button("Reset position", key=f"{k}_reset", on_click=_reset_position, args=(f, k),
+                  use_container_width=True)
 
-    out = {f.key: photo, f"{f.key}_id": photo_id, f"{f.key}_zoom": st.session_state[keys["zoom"]],
-           f"{f.key}_x": st.session_state[keys["x"]], f"{f.key}_y": st.session_state[keys["y"]]}
+    zoom, x, y, angle = (st.session_state[keys[n]] for n in ("zoom", "x", "y", "angle"))
+    if photo is not None and angle % 360:
+        # templates don't know about rotation: give them the turned photo, placed at the same scale and center
+        turned = _rotated_photo(photo_id, angle, photo)
+        zoom, x, y = rotated_placement(f.placement, photo.size, turned.size, zoom, x, y)
+        photo, photo_id = turned, f"{photo_id}@{angle}"
+    out = {f.key: photo, f"{f.key}_id": photo_id, f"{f.key}_zoom": zoom, f"{f.key}_x": x, f"{f.key}_y": y}
     if f.guides:
         out["show_guides"] = st.checkbox("Show safe-area guides on the preview (not exported)", value=True,
                                          key=f"{k}_guides", help=f.guides_help)

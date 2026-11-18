@@ -1,8 +1,9 @@
 """Drag-and-zoom photo editor: a Streamlit custom component in plain HTML/JS (no build step).
 
 Shows the post frame with the photo, the template's safe areas and corner handles. Drag to
-move, scroll or drag a corner to resize, double-click to reset. Returns
-{"zoom", "x", "y", "seq"} after each change (seq is new for every change), else None.
+move, scroll or drag a corner to resize, drag the round handle or Shift+scroll to rotate,
+double-click to reset. Returns {"zoom", "x", "y", "angle", "seq"} after each change (seq is new for
+every change), else None.
 """
 from __future__ import annotations
 
@@ -26,10 +27,12 @@ def photo_editor(
     zoom: float,
     x: int,
     y: int,
+    angle: float,
     boxes: list[tuple[int, int, int, int]],
     key: str,
 ) -> dict | None:
-    """image_url: small preview of the photo (data URL); size: the photo's real (w, h)."""
+    """image_url: small preview of the photo (data URL); size: the photo's real (w, h);
+    angle: rotation in degrees, + = clockwise."""
     p = field.placement
     w, h = size
     return _component(
@@ -44,8 +47,10 @@ def photo_editor(
         zoom=zoom,
         x=x,
         y=y,
-        defaults={"zoom": field.zoom[2], "x": field.x[2], "y": field.y[2]},
-        limits={"zoom": list(field.zoom[:2]), "x": list(field.x[:2]), "y": list(field.y[:2])},
+        angle=angle,
+        defaults={"zoom": field.zoom[2], "x": field.x[2], "y": field.y[2], "angle": field.angle[2]},
+        limits={"zoom": list(field.zoom[:2]), "x": list(field.x[:2]), "y": list(field.y[:2]),
+                "angle": list(field.angle[:2])},
         boxes=[list(b) for b in boxes],
         key=key,
         default=None,
