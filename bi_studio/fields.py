@@ -123,6 +123,21 @@ class Photo:
 
 
 @dataclass(frozen=True)
+class Photos:
+    """Several image uploads at once: the template makes one post per photo.
+
+    -> render(key=one PIL image) is called once for each uploaded photo, with the same other values.
+    The page shows every post and offers each one, or all of them as a ZIP, as JPEG.
+    A template has at most one Photos field (and then no Photo field).
+    """
+    key: str
+    label: str
+    title: str = "Photos"
+    max_files: int = 20
+    help: str | None = None
+
+
+@dataclass(frozen=True)
 class Data:
     """JSON data, uploaded as a file or pasted -> render(key=list).
 
@@ -147,7 +162,7 @@ class Row:
         object.__setattr__(self, "fields", fields)
 
 
-Field = Text | Team | Color | Table | Photo | Data | Row
+Field = Text | Team | Color | Table | Photo | Photos | Data | Row
 
 
 @dataclass(frozen=True)

@@ -19,19 +19,23 @@ import inspect
 import io
 import json
 import os
+import zipfile
 
 import pandas as pd
 import streamlit as st
 from PIL import Image, ImageOps
 
 from .brand import Competition, background, competition, load_competitions, load_teams
-from .fields import Color, Data, Photo, Row, Table, Team, Template, Text
+from .fields import Color, Data, Photo, Photos, Row, Table, Team, Template, Text
 from .photo_editor import photo_editor
 from .primitives import guides, rotated_image, rotated_placement
 from .templates import load_templates_with_errors
 
 MAX_PHOTO_SIDE = 3600   # enough for zoom 2.5 on a full-height photo; bigger uploads are shrunk
 EDITOR_PHOTO_SIDE = 1000
+BATCH_PHOTO_SIDE = 1600   # Photos fields: enough for a 1080-wide post, small enough to keep 20 in memory
+BATCH_JPEG_QUALITY = 92
+PHOTO_TYPES = ["png", "jpg", "jpeg", "jfif", "pjpeg", "pjp", "webp"]   # jfif / pjpeg / pjp are JPEGs too
 PREVIEW_WIDTH = 900
 THUMB_WIDTH = 360
 CATALOG_KEY = "bi_template"   # session key of the template being edited (None = catalog)
@@ -135,6 +139,24 @@ def _load_photo(data: bytes) -> tuple[Image.Image, str, str]:
     small.save(buf, "JPEG", quality=82)
     url = "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()
     return img, url, hashlib.sha1(data).hexdigest()
+
+
+@st.cache_resource(max_entries=24, show_spinner=False)
+def _load_batch_photo(data: bytes) -> tuple[Image.Image, str]:
+    """Uploaded file bytes (a Photos field) -> (photo, shrunk to BATCH_PHOTO_SIDE, photo id)."""
+    img = ImageOps.exif_transpose(Image.open(io.BytesIO(data))).convert("RGB")
+    img.thumbnail((BATCH_PHOTO_SIDE, BATCH_PHOTO_SIDE), Image.LANCZOS)
+    return img, hashlib.sha1(data).hexdigest()
+
+
+@st.cache_data(max_entries=48, show_spinner=False)
+def _render_batch_item(template_key: str, values: dict, photo_key: str, photo_id: str, code_version: tuple,
+                       _template: Template, _photo: Image.Image) -> tuple[bytes, bytes]:
+    """One post of a Photos template: (preview JPEG, full-size JPEG). Cached per photo and inputs."""
+    img = _template.render(**values, **{photo_key: _photo})
+    full = io.BytesIO()
+    img.save(full, "JPEG", quality=BATCH_JPEG_QUALITY, subsampling=0)
+    return _jpeg(img, width=540, quality=85), full.getvalue()
 
 
 @st.cache_resource(max_entries=4, show_spinner=False)
@@ -264,7 +286,7 @@ def _photo(f: Photo, prefix: str, values: dict) -> dict:
     for name, key in keys.items():
         st.session_state.setdefault(key, defaults[name])
 
-    upload = st.file_uploader(f.label, type=["png", "jpg", "jpeg", "webp"], key=k)
+    upload = st.file_uploader(f.label, type=PHOTO_TYPES, key=k)
     photo = photo_id = None
     if upload is not None:
         photo, url, photo_id = _load_photo(upload.getvalue())
@@ -302,6 +324,24 @@ def _photo(f: Photo, prefix: str, values: dict) -> dict:
         out["show_guides"] = st.checkbox("Show safe-area guides on the preview (not exported)", value=True,
                                          key=f"{k}_guides", help=f.guides_help)
     return out
+
+
+def _photos(f: Photos, prefix: str) -> dict:
+    """Several uploads -> {key: [(file name, photo, photo id), ...]}."""
+    st.markdown(f"**{f.title}**")
+    uploads = st.file_uploader(f.label, type=PHOTO_TYPES, accept_multiple_files=True,
+                               key=f"{prefix}_{f.key}", help=f.help) or []
+    if len(uploads) > f.max_files:
+        st.warning(f"Only the first {f.max_files} photos are used.")
+    items = []
+    for u in uploads[:f.max_files]:
+        try:
+            img, photo_id = _load_batch_photo(u.getvalue())
+        except Exception:  # noqa: BLE001 - one bad file must not break the others
+            st.error(f"`{u.name}` could not be opened as an image and is skipped.")
+            continue
+        items.append((u.name, img, photo_id))
+    return {f.key: items}
 
 
 def _data(f: Data, prefix: str) -> dict:
@@ -351,6 +391,8 @@ def _field(f, prefix: str, ctx: _Context, values: dict) -> dict:
         return _table(f, prefix, ctx)
     if isinstance(f, Photo):
         return _photo(f, prefix, values)
+    if isinstance(f, Photos):
+        return _photos(f, prefix)
     if isinstance(f, Data):
         return _data(f, prefix)
     raise TypeError(f"Unknown field type: {type(f).__name__}")
@@ -369,6 +411,8 @@ def _sample_values(t: Template, competition_key: str | None = None) -> dict:
             values[g.key] = _default_rows(g, ctx)
         elif isinstance(g, Data):
             values[g.key] = g.sample() if g.sample else []
+        elif isinstance(g, Photos):
+            values[g.key] = photo   # one post, for the thumbnail
         elif isinstance(g, Photo):
             values[g.key] = photo
             values[f"{g.key}_zoom"], values[f"{g.key}_x"], values[f"{g.key}_y"] = g.zoom[2], g.x[2], g.y[2]
@@ -396,6 +440,8 @@ def _missing(t: Template, values: dict) -> str | None:
     for f in t.fields:
         if isinstance(f, Photo) and values.get(f.key) is None:
             return f"Upload the {f.title.lower()} to see the preview."
+        if isinstance(f, Photos) and not values.get(f.key):
+            return f"Upload one or more {f.title.lower()} to see the posts."
         if isinstance(f, Table) and not values.get(f.key):
             return "Fill at least one row."
         if isinstance(f, Data) and not values.get(f.key):
@@ -419,6 +465,10 @@ def _template_ui(t: Template, comp: Competition):
             st.info(message)
             return
         _add_competition(t, values, comp)
+        batch = next((f for f in _flat(t) if isinstance(f, Photos)), None)
+        if batch:
+            _batch_ui(t, batch, values, prefix)
+            return
         show_guides = values.pop("show_guides", False)
         photo_fields = [f for f in t.fields if isinstance(f, Photo)]
         photos = {f.key: values.pop(f.key) for f in photo_fields}
@@ -430,6 +480,42 @@ def _template_ui(t: Template, comp: Competition):
               caption="Preview (1080 x 1350)")
         st.download_button("Download PNG", png, file_name=f"{t.filename(values)}.png",
                            mime="image/png", type="primary", key=f"{prefix}_download")
+
+
+def _batch_ui(t: Template, f: Photos, values: dict, prefix: str):
+    """A Photos template: one post per uploaded photo, each downloadable as JPEG, or all as a ZIP."""
+    items = values.pop(f.key)
+    base = t.filename(values)
+    posts, used = [], set()
+    with st.spinner(f"Making {len(items)} post{'s' * (len(items) > 1)}..."):
+        for name, photo, photo_id in items:
+            try:
+                preview, full = _render_batch_item(t.key, values, f.key, photo_id, _code_version(),
+                                                   _template=t, _photo=photo)
+            except Exception as e:  # noqa: BLE001 - one failing photo must not hide the other posts
+                st.error(f"`{name}` could not be made into a post and is skipped: {e}")
+                continue
+            stem = os.path.splitext(name)[0]
+            file_name, n = f"{base}_{stem}.jpg", 2
+            while file_name in used:   # two uploads with the same name
+                file_name, n = f"{base}_{stem}_{n}.jpg", n + 1
+            used.add(file_name)
+            posts.append((file_name, preview, full))
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_STORED) as z:   # JPEGs don't compress further
+        for file_name, _, full in posts:
+            z.writestr(file_name, full)
+    _wide(st.download_button, f"Download all {len(posts)} posts (ZIP of JPEGs)", buf.getvalue(),
+          file_name=f"{base}_posts.zip", mime="application/zip", type="primary", key=f"{prefix}_zip")
+
+    per_row = 2
+    for i in range(0, len(posts), per_row):
+        for col, (file_name, preview, full) in zip(st.columns(per_row), posts[i:i + per_row]):
+            with col:
+                _wide(st.image, preview, caption=file_name)
+                _wide(st.download_button, "Download JPEG", full, file_name=file_name, mime="image/jpeg",
+                      key=f"{prefix}_dl_{file_name}")
 
 
 # --------------------------------------------------------------------------- catalog
@@ -454,7 +540,9 @@ def _catalog(templates: list[Template], comp: Competition):
     for t in templates:  # categories in the order of their first template
         order.setdefault(t.category, t.order)
     categories = ["All"] + sorted(order, key=order.get)
-    chosen = st.radio("Category", categories, horizontal=True, key="bi_category", label_visibility="collapsed")
+    col, _ = st.columns([1, 2])   # same width as the Competition dropdown above
+    with col:
+        chosen = st.selectbox("Category", categories, key="bi_category")
     shown = [t for t in templates if chosen == "All" or t.category == chosen]
     version = _code_version()
     with st.spinner("Preparing template previews..."):  # only slow the first time; thumbnails are cached

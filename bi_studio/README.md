@@ -21,6 +21,7 @@ streamlit run streamlit_app.py
 | Player stats | `render_player_stats` |
 | Player list | `render_player_list` |
 | Player heatmap | `render_player_heatmap` |
+| Photo frame (Photo posts) | `render_photo_frame` |
 
 The renderers can be used without the UI (e.g. for batch generation):
 
@@ -171,6 +172,18 @@ A player's heatmap and key stats (one match or a season), in a card over the pho
 - **Stats:** up to 9 rows of label + value, printed as typed.
 - **Photo:** positioned with the photo editor; zoom 1.0 = the photo covers the post.
 
+## Photo frame (Photo posts)
+
+For #OTD / #TBT style posts. Upload **one or more photos** at once (up to 20): each photo becomes its
+own post, shown in the middle across the full width (edge to edge) over a blurred, zoomed and slightly
+darkened copy of itself. A landscape or square photo is shown whole; a photo taller than square
+(portrait) is cut equally at the top and bottom to 1080 px high. The hashtag at the top left is editable
+(empty = none); the logo and tagline are always there.
+
+The preview shows every post. Download them one by one (**Download JPEG**) or all at once
+(**Download all ... (ZIP of JPEGs)**). File names are `<hashtag>_<original file name>.jpg`. Uploads are
+shrunk to 1600 px on their longest side, which is plenty for a 1080 px wide post.
+
 ## Adjusting a crest (Team ranking)
 
 Crests are zoomed and clipped into the badge shape. Each team has default settings in `teams.json`. To change one post only, use the table columns:
@@ -245,6 +258,7 @@ Field types (`bi_studio/fields.py`):
 | `Table(key, label, columns, default_rows, required, max_rows)` | editable table; a `Column` is `text`, `team` (team dropdown) or `number` | `key=list[dict]`, one dict per filled row |
 | `Data(key, label, keys=(...), sample=..., validate=...)` | JSON file upload or paste, with error messages | `key=list` (the list found under one of `keys`) |
 | `Photo(key, label, placement=..., guides=...)` | upload + drag / zoom / rotate editor + fine-tune sliders (rotation is applied by the page) | `key` (PIL image), `key_zoom`, `key_x`, `key_y` |
+| `Photos(key, label, max_files=20)` | multi-file upload; the page renders the template **once per photo** and offers JPEGs + a ZIP (at most one per template, no `Photo` with it) | `key` (one PIL image per render) |
 
 For a `Photo`, declare where it sits and what to keep clear, and use the same `Placement`
 in the render function so the editor matches the post exactly:
