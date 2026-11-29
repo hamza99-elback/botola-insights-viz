@@ -630,8 +630,8 @@ def charts_page():
 
 
 PAGES = {
-    "Charts": charts_page,
     "BI Studio": bi_studio_page,
+    "Charts": charts_page,
 }
 
 
