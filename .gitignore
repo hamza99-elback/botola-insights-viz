@@ -19,3 +19,5 @@ secrets.toml
 !bi_studio/assets/**/*.png
 # personal working notes, kept out of the public repo
 personal_notes.txt
+mymemory/
+CLAUDE.md
