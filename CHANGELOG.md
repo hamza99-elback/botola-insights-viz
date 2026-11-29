@@ -72,9 +72,9 @@ First version deployed for the team on Streamlit Community Cloud.
 The Charts app: heatmap, shot map, radar, pizza chart, stacked bar chart and goal location charts with
 matplotlib and mplsoccer, first as scripts, then as a Streamlit app. BI Studio was added on 2026-10-31.
 
-[Unreleased]: https://github.com/hamza99-elback/botola-insights-viz/compare/dcabc06...dev
-[0.5.0]: https://github.com/hamza99-elback/botola-insights-viz/compare/145a7e9...dcabc06
-[0.4.0]: https://github.com/hamza99-elback/botola-insights-viz/compare/b8c9d6e...145a7e9
-[0.3.0]: https://github.com/hamza99-elback/botola-insights-viz/compare/8bebdd4...b8c9d6e
-[0.2.0]: https://github.com/hamza99-elback/botola-insights-viz/compare/d78ab1c...8bebdd4
-[0.1.0]: https://github.com/hamza99-elback/botola-insights-viz/compare/49cd7e4...d78ab1c
+[Unreleased]: https://github.com/hamza99-elback/botola-insights-viz/compare/ec4b1fe...dev
+[0.5.0]: https://github.com/hamza99-elback/botola-insights-viz/compare/fa1f841...ec4b1fe
+[0.4.0]: https://github.com/hamza99-elback/botola-insights-viz/compare/3461a38...fa1f841
+[0.3.0]: https://github.com/hamza99-elback/botola-insights-viz/compare/e0525fe...3461a38
+[0.2.0]: https://github.com/hamza99-elback/botola-insights-viz/compare/0c2c2ed...e0525fe
+[0.1.0]: https://github.com/hamza99-elback/botola-insights-viz/compare/49cd7e4...0c2c2ed
