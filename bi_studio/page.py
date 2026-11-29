@@ -26,7 +26,7 @@ import streamlit as st
 from PIL import Image, ImageOps
 
 from .brand import Competition, background, competition, load_competitions, load_teams
-from .fields import Color, Data, Photo, Photos, Row, Table, Team, Template, Text
+from .fields import Check, Color, CsvImport, Data, Photo, Photos, Row, Table, Team, Template, Text
 from .photo_editor import photo_editor
 from .primitives import guides, rotated_image, rotated_placement
 from .templates import load_templates_with_errors
@@ -201,13 +201,17 @@ def _team(f: Team, prefix: str, ctx: _Context) -> dict:
     return {f.key: st.selectbox(f.label, ctx.team_names, index=index, key=f"{prefix}_{f.key}", help=f.help)}
 
 
-def _color(f: Color, prefix: str) -> dict:
+def _color(f: Color, prefix: str, values: dict) -> dict:
     k = f"{prefix}_{f.key}"
+    label = f.label(values) if callable(f.label) else f.label
     if f.default is not None:
-        return {f.key: st.color_picker(f.label, f.default, key=k, help=f.help)}
-    if not st.checkbox(f"Custom {f.label.lower()}", key=f"{k}_on", help=f.help):
+        # a CsvImport may give a new color: a fresh widget (new key) then starts from it, with no state warning
+        version = st.session_state.get(f"{k}_version", 0)
+        default = st.session_state.get(f"{k}_imported") or f.default
+        return {f.key: st.color_picker(label, default, key=f"{k}_v{version}" if version else k, help=f.help)}
+    if not st.checkbox(f"Custom {label.lower()}", key=f"{k}_on", help=f.help):
         return {f.key: None}
-    return {f.key: st.color_picker(f.label, "#FFFFFF", key=k)}
+    return {f.key: st.color_picker(label, "#FFFFFF", key=k)}
 
 
 def _column_config(f: Table, team_names: list[str]) -> dict:
@@ -215,6 +219,8 @@ def _column_config(f: Table, team_names: list[str]) -> dict:
     for c in f.columns:
         if c.kind == "team":
             config[c.key] = st.column_config.SelectboxColumn(c.label, options=team_names, required=True, help=c.help)
+        elif c.kind == "check":
+            config[c.key] = st.column_config.CheckboxColumn(c.label, help=c.help, default=False)
         elif c.kind == "number":
             config[c.key] = st.column_config.NumberColumn(
                 c.label, min_value=c.min_value, max_value=c.max_value, step=c.step, help=c.help)
@@ -232,11 +238,19 @@ def _default_rows(f: Table, ctx: _Context) -> list[dict]:
 def _table(f: Table, prefix: str, ctx: _Context) -> dict:
     st.markdown(f"**{f.label}**")
     keys = [c.key for c in f.columns]
-    default = pd.DataFrame([{k: r.get(k) for k in keys} for r in _default_rows(f, ctx)], columns=keys)
+    k = f"{prefix}_{f.key}"
+    rows = st.session_state.get(f"{k}_imported")   # rows from a CsvImport replace the sample rows
+    rows = rows if rows is not None else _default_rows(f, ctx)
+    default = pd.DataFrame([{c: r.get(c) for c in keys} for r in rows], columns=keys)
     for c in f.columns:  # empty text cells as "" so they stay editable as text
-        if c.kind != "number":
-            default[c.key] = default[c.key].fillna("")
-    df = _wide(st.data_editor, default, key=f"{prefix}_{f.key}", num_rows="dynamic",
+        if c.kind == "check":
+            default[c.key] = default[c.key].fillna(False).astype(bool)
+        elif c.kind != "number":
+            # object dtype, not pandas 3's arrow "str": Streamlit 1.32 can't add a row to a 1-column table of
+            # arrow strings ("Length of indexer and values mismatch"). pandas 2.2 uses object anyway.
+            default[c.key] = default[c.key].fillna("").astype(object)
+    version = st.session_state.get(f"{k}_version", 0)   # a new import starts a fresh editor
+    df = _wide(st.data_editor, default, key=f"{k}_v{version}" if version else k, num_rows="dynamic",
                column_config=_column_config(f, ctx.team_names))
     if f.max_rows and len(df) > f.max_rows:
         st.warning(f"Only the first {f.max_rows} rows are drawn.")
@@ -286,6 +300,7 @@ def _photo(f: Photo, prefix: str, values: dict) -> dict:
     for name, key in keys.items():
         st.session_state.setdefault(key, defaults[name])
 
+    placement = f.placement_for(values)
     upload = st.file_uploader(f.label, type=PHOTO_TYPES, key=k)
     photo = photo_id = None
     if upload is not None:
@@ -294,7 +309,7 @@ def _photo(f: Photo, prefix: str, values: dict) -> dict:
         # apply it first so the editor and the sliders get the new values in this run
         _apply_editor_event(st.session_state.get(f"{k}_editor"), f, k)
         event = photo_editor(
-            f, url, photo_id, photo.size,
+            f, placement, url, photo_id, photo.size,
             st.session_state[keys["zoom"]], st.session_state[keys["x"]], st.session_state[keys["y"]],
             st.session_state[keys["angle"]],
             f.guides(values) if f.guides else [], key=f"{k}_editor",
@@ -317,13 +332,54 @@ def _photo(f: Photo, prefix: str, values: dict) -> dict:
     if photo is not None and angle % 360:
         # templates don't know about rotation: give them the turned photo, placed at the same scale and center
         turned = _rotated_photo(photo_id, angle, photo)
-        zoom, x, y = rotated_placement(f.placement, photo.size, turned.size, zoom, x, y)
+        zoom, x, y = rotated_placement(placement, photo.size, turned.size, zoom, x, y)
         photo, photo_id = turned, f"{photo_id}@{angle}"
     out = {f.key: photo, f"{f.key}_id": photo_id, f"{f.key}_zoom": zoom, f"{f.key}_x": x, f"{f.key}_y": y}
-    if f.guides:
+    if f.guides and f.guides_on_preview and "show_guides" not in values:
         out["show_guides"] = st.checkbox("Show safe-area guides on the preview (not exported)", value=True,
                                          key=f"{k}_guides", help=f.guides_help)
     return out
+
+
+def _read_csv(data: bytes) -> pd.DataFrame:
+    """CSV bytes -> DataFrame; ";" or "," separated (detected), UTF-8 with or without BOM, all cells as text."""
+    text = data.decode("utf-8-sig", errors="replace")
+    first = text.splitlines()[0] if text.strip() else ""
+    sep = ";" if first.count(";") >= first.count(",") and ";" in first else ("	" if "	" in first else ",")
+    return pd.read_csv(io.StringIO(text), sep=sep, dtype=str, keep_default_na=False)
+
+
+def _csv_import(f: CsvImport, prefix: str) -> dict:
+    """CSV upload -> rows put into the form's tables (see _table). Returns nothing for render()."""
+    k = f"{prefix}_{f.key}"
+    st.markdown(f"**{f.label}**")
+    upload = st.file_uploader("CSV file", type=["csv", "txt"], key=k, help=f.help)
+    if f.sample:
+        st.download_button("Download an example CSV", f.sample.encode("utf-8"), file_name=f.sample_name,
+                           mime="text/csv", key=f"{k}_sample")
+    if upload is None:
+        st.session_state.pop(f"{k}_last", None)   # removing the file allows importing it again later
+        return {}
+    data = upload.getvalue()
+    digest = hashlib.sha1(data).hexdigest()
+    if st.session_state.get(f"{k}_last") != digest:   # a new file: fill the tables once
+        try:
+            tables, note = f.parse(_read_csv(data))
+        except Exception as e:  # noqa: BLE001 - show the problem, keep the form usable
+            st.error(f"This CSV can't be used: {e}")
+            return {}
+        st.session_state[f"{k}_last"] = digest
+        st.session_state[f"{k}_note"] = note
+        for key, value in tables.items():
+            tk = f"{prefix}_{key}"
+            # rows for a Table, or a value for a simple field such as a Color: the field's widget is
+            # recreated under a new key that starts from the imported value (see _table and _color)
+            st.session_state[f"{tk}_imported"] = value
+            st.session_state[f"{tk}_version"] = st.session_state.get(f"{tk}_version", 0) + 1
+    st.caption(f"Imported `{upload.name}` into the tables below. You can still edit them.")
+    if st.session_state.get(f"{k}_note"):
+        st.warning(st.session_state[f"{k}_note"])
+    return {}
 
 
 def _photos(f: Photos, prefix: str) -> dict:
@@ -375,9 +431,12 @@ def _data(f: Data, prefix: str) -> dict:
 
 def _field(f, prefix: str, ctx: _Context, values: dict) -> dict:
     """Draw one field's widgets; `values` = what the fields above it returned (e.g. for guides)."""
+    if getattr(f, "visible", None) is not None and not f.visible(values):
+        return {}   # hidden for these values (e.g. a 3rd photo with only 2 teams): render gets its defaults
     if isinstance(f, Row):
         out = {}
-        for col, sub in zip(st.columns(len(f.fields)), f.fields):
+        shown = [g for g in f.fields if getattr(g, "visible", None) is None or g.visible(values)]
+        for col, sub in zip(st.columns(max(1, len(shown))), shown):
             with col:
                 out.update(_field(sub, prefix, ctx, values))
         return out
@@ -386,13 +445,17 @@ def _field(f, prefix: str, ctx: _Context, values: dict) -> dict:
     if isinstance(f, Team):
         return _team(f, prefix, ctx)
     if isinstance(f, Color):
-        return _color(f, prefix)
+        return _color(f, prefix, values)
+    if isinstance(f, Check):
+        return {f.key: st.checkbox(f.label, value=f.default, key=f"{prefix}_{f.key}", help=f.help)}
     if isinstance(f, Table):
         return _table(f, prefix, ctx)
     if isinstance(f, Photo):
         return _photo(f, prefix, values)
     if isinstance(f, Photos):
         return _photos(f, prefix)
+    if isinstance(f, CsvImport):
+        return _csv_import(f, prefix)
     if isinstance(f, Data):
         return _data(f, prefix)
     raise TypeError(f"Unknown field type: {type(f).__name__}")
@@ -411,6 +474,8 @@ def _sample_values(t: Template, competition_key: str | None = None) -> dict:
             values[g.key] = _default_rows(g, ctx)
         elif isinstance(g, Data):
             values[g.key] = g.sample() if g.sample else []
+        elif isinstance(g, CsvImport):
+            continue                # fills tables in the form; render() doesn't take it
         elif isinstance(g, Photos):
             values[g.key] = photo   # one post, for the thumbnail
         elif isinstance(g, Photo):
@@ -438,7 +503,7 @@ def _thumbnail(template_key: str, competition_key: str, code_version: tuple, _te
 def _missing(t: Template, values: dict) -> str | None:
     """Message to show instead of the preview while required input is missing."""
     for f in t.fields:
-        if isinstance(f, Photo) and values.get(f.key) is None:
+        if isinstance(f, Photo) and not f.optional and f.key in values and values[f.key] is None:
             return f"Upload the {f.title.lower()} to see the preview."
         if isinstance(f, Photos) and not values.get(f.key):
             return f"Upload one or more {f.title.lower()} to see the posts."
@@ -470,10 +535,10 @@ def _template_ui(t: Template, comp: Competition):
             _batch_ui(t, batch, values, prefix)
             return
         show_guides = values.pop("show_guides", False)
-        photo_fields = [f for f in t.fields if isinstance(f, Photo)]
+        photo_fields = [f for f in t.fields if isinstance(f, Photo) and f.key in values]   # shown ones
         photos = {f.key: values.pop(f.key) for f in photo_fields}
         photo_ids = {f.key: values.pop(f"{f.key}_id") for f in photo_fields}
-        boxes = [b for f in photo_fields if f.guides for b in f.guides(values)]
+        boxes = [b for f in photo_fields if f.guides and f.guides_on_preview for b in f.guides(values)]
         preview, preview_guides, png = _render_cached(
             t.key, values, photo_ids, boxes, _code_version(), _template=t, _photos=photos)
         _wide(st.image, preview_guides if show_guides and preview_guides else preview,

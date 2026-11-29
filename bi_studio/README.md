@@ -21,6 +21,7 @@ streamlit run streamlit_app.py
 | Player stats | `render_player_stats` |
 | Player list | `render_player_list` |
 | Player heatmap | `render_player_heatmap` |
+| Radar comparison (Comparisons) | `render_radar_compare` |
 | Photo frame (Photo posts) | `render_photo_frame` |
 
 The renderers can be used without the UI (e.g. for batch generation):
@@ -172,6 +173,28 @@ A player's heatmap and key stats (one match or a season), in a card over the pho
 - **Stats:** up to 9 rows of label + value, printed as typed.
 - **Photo:** positioned with the photo editor; zoom 1.0 = the photo covers the post.
 
+## Radar comparison (Comparisons)
+
+Compares **2 to 4 teams or players** on one radar. Their photos share the top of the post in equal
+columns (2 = halves, 4 = quarters), each with a frosted-glass name pill as the legend.
+
+- **Teams / players table:** the names, up to 4. The order matters: row 1 is "Value 1" in the stats table.
+- **Colors:** one color picker per team/player, labeled with its name (defaults: yellow, blue, red, orange).
+  A very dark color is lightened for its lines, dots and values so it stays readable on navy.
+- **Legend:** a frosted-glass pill under each photo with a dot in the team/player's color and the name.
+- **Stats table:** one row per stat (at least 3). **Min / Max** fix the scale (empty = 0 to the highest
+  value). Tick **Lower is better** for stats like goals conceded: the axis is flipped so "better" is
+  always further out.
+- **Import from CSV (optional):** one row per team/player, the name first, an optional `Color` column
+  (`#RRGGBB`), then one column per stat; `;` or `,` separated, decimal commas and `%` are fine. It fills
+  both tables and the color pickers, which you can still edit. Stats whose name contains "conceded", "lost", "error", "foul", "card" or
+  "offside" are ticked as lower-is-better automatically. **Download an example CSV** shows the format.
+- **Show the values on the radar:** each value beside its point in the entry's color. Untick it for
+  crowded radars (4 entries and many stats). **Outline of the values** sets the contour around them
+  (default black).
+- **Photos (optional):** one per entry, shown only for the entries you have. Each covers its own column at
+  zoom 1.0; in the photo editor the pink boxes are the other columns.
+
 ## Photo frame (Photo posts)
 
 For #OTD / #TBT style posts. Upload **one or more photos** at once (up to 20): each photo becomes its
@@ -257,7 +280,9 @@ Field types (`bi_studio/fields.py`):
 | `Row(...)` | puts `Text` / `Team` / `Color` fields side by side | each field's value |
 | `Table(key, label, columns, default_rows, required, max_rows)` | editable table; a `Column` is `text`, `team` (team dropdown) or `number` | `key=list[dict]`, one dict per filled row |
 | `Data(key, label, keys=(...), sample=..., validate=...)` | JSON file upload or paste, with error messages | `key=list` (the list found under one of `keys`) |
-| `Photo(key, label, placement=..., guides=...)` | upload + drag / zoom / rotate editor + fine-tune sliders (rotation is applied by the page) | `key` (PIL image), `key_zoom`, `key_x`, `key_y` |
+| `Photo(key, label, placement=..., guides=..., optional=, visible=)` | upload + drag / zoom / rotate editor + fine-tune sliders (rotation is applied by the page). `placement` may be a function of the form values; `optional=True` allows no photo (`key=None`); `visible(values)` hides it |  `key` (PIL image), `key_zoom`, `key_x`, `key_y` |
+| `Check(key, label, default)` | checkbox | `key=bool` |
+| `CsvImport(key, label, parse=..., sample=...)` | CSV upload that **fills tables** of the form (`parse(df)` returns rows per table key); not passed to `render()` | nothing |
 | `Photos(key, label, max_files=20)` | multi-file upload; the page renders the template **once per photo** and offers JPEGs + a ZIP (at most one per template, no `Photo` with it) | `key` (one PIL image per render) |
 
 For a `Photo`, declare where it sits and what to keep clear, and use the same `Placement`

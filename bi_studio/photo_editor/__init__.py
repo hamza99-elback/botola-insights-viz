@@ -12,7 +12,7 @@ import os
 import streamlit.components.v1 as components
 
 from ..brand import NAVY, W, H
-from ..fields import Photo
+from ..fields import Photo, Placement
 
 _component = components.declare_component(
     "bi_studio_photo_editor", path=os.path.join(os.path.dirname(os.path.abspath(__file__)), "frontend")
@@ -21,6 +21,7 @@ _component = components.declare_component(
 
 def photo_editor(
     field: Photo,
+    p: Placement,
     image_url: str,
     image_id: str,
     size: tuple[int, int],
@@ -31,9 +32,9 @@ def photo_editor(
     boxes: list[tuple[int, int, int, int]],
     key: str,
 ) -> dict | None:
-    """image_url: small preview of the photo (data URL); size: the photo's real (w, h);
+    """p: the field's placement for the current form values; image_url: small preview of the photo
+    (data URL); size: the photo's real (w, h);
     angle: rotation in degrees, + = clockwise."""
-    p = field.placement
     w, h = size
     return _component(
         image=image_url,
